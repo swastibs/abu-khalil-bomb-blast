@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import mongoose from "mongoose";
-import { envConfig } from "../config/envConfig.js";
+import { envConfig } from "./envConfig.js";
 
 let listenersAttached = false;
 

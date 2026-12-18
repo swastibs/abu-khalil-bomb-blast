@@ -1,8 +1,8 @@
 import chalk from "chalk";
 import { createServer } from "node:http";
 import app from "./app.js";
-import { envConfig } from "./shared/config/envConfig.js";
-import { connectMongo, disconnectMongo } from "./shared/config/connectMongo.js";
+import { envConfig } from "./common/config/envConfig.js";
+import { connectMongo, disconnectMongo } from "./common/config/connectMongo.js";
 
 async function main() {
   try {
