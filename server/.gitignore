@@ -91,6 +91,10 @@ web_modules/
 .next
 out
 
+a.js
+a.cjs
+allcode.txt
+
 # Nuxt.js build / generate outputw
 .nuxt
 dist
