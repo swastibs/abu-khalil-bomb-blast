@@ -1,4 +1,5 @@
 import { type NextFunction, type Request, type Response } from "express";
+import { envConfig } from "../config/envConfig.js";
 import ApiResponse from "./apiResponse.js";
 
 class ApiError extends Error {
@@ -53,11 +54,17 @@ export function errorHandler(
   res: Response,
   _next: NextFunction,
 ) {
-  if (err instanceof ApiError) {
+  if (err instanceof ApiError && err.isOperational) {
     return ApiResponse.fail(res, err.statusCode, err.message, err.details);
   }
 
-  const message = err instanceof Error ? err.message : "Internal server error";
+  console.error("Unhandled request error:", err);
+  const message =
+    envConfig.NODE_ENV === "production"
+      ? "Internal server error"
+      : err instanceof Error
+        ? err.message
+        : "Internal server error";
   return ApiResponse.fail(res, 500, message);
 }
 
