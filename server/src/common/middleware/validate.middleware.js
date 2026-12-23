@@ -7,7 +7,10 @@ const validate = (DtoClass) => (req, res, next) => {
     return next(
       ApiError.badRequest(
         "Request validation failed",
-        error.details.map((detail) => detail.message),
+        error.details.map((detail) => ({
+          field: detail.path.join("."),
+          code: detail.type,
+        })),
       ),
     );
   }

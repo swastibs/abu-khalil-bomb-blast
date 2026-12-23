@@ -1,5 +1,4 @@
-import chalk from "chalk";
-import envConfig from "../config/envConfig.js";
+import logger from "../utils/logger.js";
 
 const errorHandler = (err, req, res, next) => {
   if (res.headersSent) {
@@ -11,25 +10,29 @@ const errorHandler = (err, req, res, next) => {
       ? err.statusCode
       : 500;
   const isServerError = statusCode >= 500;
-  const message =
-    isServerError && envConfig.NODE_ENV === "production"
-      ? "Internal server error"
-      : err.message || "Internal server error";
+  const message = isServerError
+    ? "Internal server error"
+    : err.message || "Request failed";
   const response = {
     success: false,
     message,
+    data: null,
   };
 
   if (!isServerError && err.details) {
-    response.details = err.details;
-  }
-
-  if (envConfig.NODE_ENV === "development" && err.stack) {
-    response.stack = err.stack;
+    response.errors = err.details;
   }
 
   if (isServerError) {
-    console.error(chalk.redBright(`Request failed (${statusCode}):`), err);
+    logger.error(
+      {
+        requestId: req.id,
+        statusCode,
+        errorName: err.name,
+        errorCode: err.code,
+      },
+      "Request failed",
+    );
   }
 
   return res.status(statusCode).json(response);

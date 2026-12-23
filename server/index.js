@@ -1,27 +1,57 @@
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
+import mongoose from "mongoose";
 import chalk from "chalk";
 import connectDB from "./src/common/config/db.js";
+import { closeRedis, connectRedis } from "./src/common/config/redis.js";
 import envConfig from "./src/common/config/envConfig.js";
 import app from "./src/app.js";
+import logger from "./src/common/utils/logger.js";
 
 export async function startServer() {
-  if (envConfig.MONGO_URI) {
+  try {
     await connectDB();
+    await connectRedis();
+  } catch (error) {
+    await Promise.allSettled([mongoose.disconnect(), closeRedis()]);
+    throw error;
   }
 
   const server = createServer(app);
 
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(envConfig.PORT, () => {
-      server.off("error", reject);
-      console.info(
-        `Server is running on ${chalk.greenBright(`http://localhost:${envConfig.PORT}`)} in ${chalk.yellowBright(envConfig.NODE_ENV)} mode`,
-      );
-      resolve();
+  try {
+    await new Promise((resolve, reject) => {
+      const onError = (error) => {
+        server.off("listening", onListening);
+        reject(error);
+      };
+      const onListening = () => {
+        server.off("error", onError);
+        resolve();
+      };
+
+      server.once("error", onError);
+      server.once("listening", onListening);
+      server.listen(envConfig.PORT);
     });
-  });
+  } catch (error) {
+    await Promise.allSettled([mongoose.disconnect(), closeRedis()]);
+    throw error;
+  }
+
+  const address = server.address();
+  const url = `http://localhost:${typeof address === "object" ? address.port : envConfig.PORT}`;
+
+  if (envConfig.NODE_ENV === "development") {
+    console.info(
+      `Server is running on ${chalk.greenBright(url)} in ${chalk.yellowBright(envConfig.NODE_ENV)} mode`,
+    );
+  } else {
+    logger.info(
+      { url, environment: envConfig.NODE_ENV },
+      "Server listening",
+    );
+  }
 
   return server;
 }
@@ -29,9 +59,52 @@ export async function startServer() {
 const isExecutedDirectly =
   process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 
+const shutdownServer = async (server, signal) => {
+  logger.info({ signal }, "Graceful shutdown started");
+  const forceShutdownTimer = setTimeout(() => {
+    logger.fatal("Graceful shutdown timed out");
+    server.closeAllConnections();
+  }, 10000);
+  forceShutdownTimer.unref();
+
+  try {
+    await new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+    await Promise.all([mongoose.disconnect(), closeRedis()]);
+    logger.info("Graceful shutdown completed");
+  } finally {
+    clearTimeout(forceShutdownTimer);
+  }
+};
+
 if (isExecutedDirectly) {
-  startServer().catch((error) => {
-    console.error(chalk.redBright("Failed to start server:"), error);
-    process.exitCode = 1;
-  });
+  startServer()
+    .then((server) => {
+      let shuttingDown = false;
+
+      for (const signal of ["SIGINT", "SIGTERM"]) {
+        process.once(signal, () => {
+          if (shuttingDown) return;
+          shuttingDown = true;
+          shutdownServer(server, signal).catch((error) => {
+            logger.error(
+              { errorName: error.name, errorCode: error.code },
+              "Graceful shutdown failed",
+            );
+            process.exitCode = 1;
+          });
+        });
+      }
+    })
+    .catch((error) => {
+      if (envConfig.NODE_ENV === "development") {
+        console.error(chalk.redBright("Failed to start server"));
+      }
+      logger.fatal(
+        { errorName: error.name, errorCode: error.code },
+        "Failed to start server",
+      );
+      process.exitCode = 1;
+    });
 }

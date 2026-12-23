@@ -1,16 +1,30 @@
 import chalk from "chalk";
 import envConfig from "./envConfig.js";
+import logger from "../utils/logger.js";
 
 const connectDB = async (uri = envConfig.MONGO_URI) => {
   if (!uri) {
-    throw new Error("MONGO_URI is required to connect to MongoDB");
+    throw new Error("MongoDB URI is required to connect");
   }
 
   const { default: mongoose } = await import("mongoose");
-  const connection = await mongoose.connect(uri);
-  console.info(
-    `${chalk.greenBright("MongoDB connected:")} ${chalk.yellowBright(envConfig.NODE_ENV)}`,
+  const connection = await mongoose.connect(uri, { autoIndex: true });
+
+  await Promise.all(
+    mongoose.modelNames().map((modelName) => mongoose.model(modelName).init()),
   );
+
+  if (envConfig.NODE_ENV === "development") {
+    console.info(
+      `${chalk.greenBright("MongoDB connected:")} ${chalk.yellowBright(connection.connection.host)}`,
+    );
+  } else {
+    logger.info(
+      { component: "mongodb", host: connection.connection.host },
+      "MongoDB connected",
+    );
+  }
+
   return connection;
 };
 

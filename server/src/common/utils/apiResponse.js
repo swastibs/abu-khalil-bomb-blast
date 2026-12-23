@@ -14,6 +14,14 @@ class ApiResponse {
       data,
     });
   }
+
+  static accepted(res, message = "Accepted", data = null) {
+    return res.status(202).json({
+      success: true,
+      message,
+      data,
+    });
+  }
 }
 
 export default ApiResponse;
