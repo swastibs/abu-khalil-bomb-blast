@@ -6,29 +6,28 @@ controllers; routes compose validation, security middleware, and controllers.
 
 ## Local development
 
-Requirements: Node.js 22+, pnpm, and Docker Compose.
+Requirements: Node.js 22+, pnpm, MongoDB, Redis, and an SMTP server or test Mailpit.
 
 ```sh
 cp .env.example .env
 pnpm install --frozen-lockfile
-docker compose up --build app
+pnpm run dev
 ```
 
-The local stack runs MongoDB as a single-node replica set (needed for atomic
-token rotation), Redis for shared rate limits, and Mailpit for email capture.
-The API is at `http://localhost:8080`; Mailpit is at
-`http://localhost:8026`. The health and readiness endpoints are
+Configure MongoDB as a replica set for atomic token rotation, configure
+`UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for shared rate limits,
+and configure SMTP or a local email capture service.
+The API is at `http://localhost:8080`. Health and readiness endpoints are
 `GET /healthz` and `GET /readyz`.
 
 Run the unit and database-backed integration suites with:
 
 ```sh
-docker compose run --build --rm test
+pnpm test
 ```
 
 `pnpm test` runs the fast tests directly. The MongoDB integration suite is
-skipped when `MONGO_URI` is not set; use Compose to exercise transactions and
-all authentication routes.
+skipped when `MONGO_URI` is not set.
 
 ## Configuration and deployment
 
@@ -50,9 +49,6 @@ configured, and `COOKIE_SECURE=true`. Use HTTPS end-to-end. If the frontend and
 API are cross-site, set `COOKIE_SAME_SITE=none`; this requires secure cookies.
 Set `TRUST_PROXY` to the exact trusted proxy hop count or setting for the
 deployment platform. Do not expose MongoDB, Redis, or Mailpit publicly.
-
-The Dockerfile builds a non-root Node 22 runtime image. The included Compose file
-is for local development and testing, not production orchestration.
 
 ## Authentication
 

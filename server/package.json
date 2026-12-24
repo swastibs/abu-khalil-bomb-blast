@@ -7,23 +7,18 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "dev": "nodemon index.js",
-    "start": "node index.js",
+    "dev": "nodemon --exec \"node --experimental-strip-types\" index.js",
+    "start": "node --experimental-strip-types index.js",
     "test": "node --import ./scripts/env-setup.js --test"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": "12.30.1",
-      "onFail": "download"
-    }
-  },
   "packageManager": "pnpm@12.30.1",
   "type": "module",
   "dependencies": {
+    "@upstash/ratelimit": "^2.2.4",
+    "@upstash/redis": "^1.41.1",
     "bcryptjs": "^3.0.3",
     "chalk": "^6.0.1",
     "cookie-parser": "^1.4.7",
@@ -43,9 +38,7 @@
     "passport-jwt": "^4.0.1",
     "passport-local": "^1.0.0",
     "pino": "^10.4.0",
-    "pino-http": "^10.5.0",
-    "rate-limit-redis": "^6.0.2",
-    "redis": "^6.4.0"
+    "pino-http": "^10.5.0"
   },
   "devDependencies": {
     "nodemon": "^3.1.14",

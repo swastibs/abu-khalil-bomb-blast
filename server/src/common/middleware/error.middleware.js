@@ -6,7 +6,9 @@ const errorHandler = (err, req, res, next) => {
   }
 
   const statusCode =
-    Number.isInteger(err.statusCode) && err.statusCode >= 400 && err.statusCode <= 599
+    Number.isInteger(err.statusCode) &&
+    err.statusCode >= 400 &&
+    err.statusCode <= 599
       ? err.statusCode
       : 500;
   const isServerError = statusCode >= 500;

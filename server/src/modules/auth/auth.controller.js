@@ -29,7 +29,8 @@ import {
   sendVerificationEmail,
 } from "./utils/email.util.js";
 
-const EMAIL_RESPONSE = "If an account can use this address, you will receive an email.";
+const EMAIL_RESPONSE =
+  "If an account can use this address, you will receive an email.";
 const EMAIL_RESPONSE_FLOOR_MS = 750;
 
 const publicUser = (user) => ({
@@ -274,9 +275,9 @@ const rotateRefreshToken = async (rawToken) => {
     );
 
     if (!consumedToken) {
-      const currentState = await RefreshToken.findById(currentToken._id).session(
-        session,
-      );
+      const currentState = await RefreshToken.findById(
+        currentToken._id,
+      ).session(session);
       if (currentState?.consumedAt) {
         await RefreshToken.updateMany(
           { familyId: currentState.familyId, revokedAt: null },
@@ -288,7 +289,12 @@ const rotateRefreshToken = async (rawToken) => {
       return;
     }
 
-    await createRefreshTokenRecord(user, currentToken.familyId, session, nextToken);
+    await createRefreshTokenRecord(
+      user,
+      currentToken.familyId,
+      session,
+      nextToken,
+    );
     outcome = { user, nextToken };
   });
 
@@ -426,7 +432,9 @@ export const changePassword = async (req, res) => {
       throw ApiError.unauthorized();
     }
     if (!user.password) {
-      throw ApiError.badRequest("Password sign-in is not enabled for this account");
+      throw ApiError.badRequest(
+        "Password sign-in is not enabled for this account",
+      );
     }
 
     const passwordMatches = await comparePassword(
@@ -570,7 +578,11 @@ export const oauthExchange = async (req, res) => {
     const user = await User.findById(code.userId).session(session);
     if (!user || !user.isActive || !user.emailVerified) return;
 
-    const refreshToken = await createRefreshTokenRecord(user, randomUUID(), session);
+    const refreshToken = await createRefreshTokenRecord(
+      user,
+      randomUUID(),
+      session,
+    );
     result = { user, refreshToken };
   });
 

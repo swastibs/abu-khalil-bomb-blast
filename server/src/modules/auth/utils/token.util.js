@@ -1,4 +1,9 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import jwt from "jsonwebtoken";
 import envConfig from "../../../common/config/envConfig.js";
 import { ACCESS_TOKEN_TTL } from "../auth.constants.js";

@@ -12,7 +12,15 @@ const mongoUriVariableByEnvironment = {
 
 const environmentSchema = Joi.object({
   NODE_ENV: Joi.string()
-    .valid("development", "dev", "staging", "stage", "production", "prod", "test")
+    .valid(
+      "development",
+      "dev",
+      "staging",
+      "stage",
+      "production",
+      "prod",
+      "test",
+    )
     .default("development"),
   PORT: Joi.number().integer().min(1).max(65535).default(8080),
   API_PREFIX: Joi.string()
@@ -39,8 +47,13 @@ const environmentSchema = Joi.object({
   JWT_AUDIENCE: Joi.string().min(1).default("atomictask-client"),
   OAUTH_STATE_SECRET: Joi.string().min(32).required(),
   CORS_ORIGINS: Joi.string().allow("").default("http://localhost:3000"),
-  FRONTEND_URL: Joi.string().uri({ scheme: ["http", "https"] }).default("http://localhost:3000"),
-  REDIS_URL: Joi.string().uri({ scheme: ["redis", "rediss"] }).allow(""),
+  FRONTEND_URL: Joi.string()
+    .uri({ scheme: ["http", "https"] })
+    .default("http://localhost:3000"),
+  UPSTASH_REDIS_REST_URL: Joi.string()
+    .uri({ scheme: ["https"] })
+    .allow(""),
+  UPSTASH_REDIS_REST_TOKEN: Joi.string().allow(""),
   COOKIE_SAME_SITE: Joi.string().valid("strict", "lax", "none"),
   COOKIE_SECURE: Joi.boolean(),
   TRUST_PROXY: Joi.alternatives().try(
@@ -50,10 +63,14 @@ const environmentSchema = Joi.object({
   ),
   GOOGLE_CLIENT_ID: Joi.string().allow("").default(""),
   GOOGLE_CLIENT_SECRET: Joi.string().allow("").default(""),
-  GOOGLE_CALLBACK_URL: Joi.string().uri({ scheme: ["http", "https"] }).allow(""),
+  GOOGLE_CALLBACK_URL: Joi.string()
+    .uri({ scheme: ["http", "https"] })
+    .allow(""),
   GITHUB_CLIENT_ID: Joi.string().allow("").default(""),
   GITHUB_CLIENT_SECRET: Joi.string().allow("").default(""),
-  GITHUB_CALLBACK_URL: Joi.string().uri({ scheme: ["http", "https"] }).allow(""),
+  GITHUB_CALLBACK_URL: Joi.string()
+    .uri({ scheme: ["http", "https"] })
+    .allow(""),
   SMTP_HOST: Joi.string().allow("").default(""),
   SMTP_PORT: Joi.number().integer().min(1).max(65535).default(1025),
   SMTP_USER: Joi.string().allow("").default(""),
@@ -99,13 +116,16 @@ const MONGO_URI =
   NODE_ENV === "test"
     ? value.MONGO_URI.trim() || null
     : resolveMongoUri(value.NODE_ENV, value);
-const REDIS_URL = value.REDIS_URL?.trim() || null;
+const UPSTASH_REDIS_REST_URL = value.UPSTASH_REDIS_REST_URL?.trim() || null;
+const UPSTASH_REDIS_REST_TOKEN = value.UPSTASH_REDIS_REST_TOKEN?.trim() || null;
 const CORS_ORIGINS = value.CORS_ORIGINS.split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
 if (CORS_ORIGINS.includes("*")) {
-  throw new Error("CORS_ORIGINS must be an explicit allowlist; * is not allowed");
+  throw new Error(
+    "CORS_ORIGINS must be an explicit allowlist; * is not allowed",
+  );
 }
 
 for (const origin of CORS_ORIGINS) {
@@ -120,7 +140,8 @@ for (const origin of CORS_ORIGINS) {
 
 const requiredProductionVariables = [
   ["MONGO_URI_PROD", MONGO_URI],
-  ["REDIS_URL", REDIS_URL],
+  ["UPSTASH_REDIS_REST_URL", UPSTASH_REDIS_REST_URL],
+  ["UPSTASH_REDIS_REST_TOKEN", UPSTASH_REDIS_REST_TOKEN],
   ["CORS_ORIGINS", CORS_ORIGINS.length ? CORS_ORIGINS.join(",") : null],
   ["GOOGLE_CLIENT_ID", value.GOOGLE_CLIENT_ID],
   ["GOOGLE_CLIENT_SECRET", value.GOOGLE_CLIENT_SECRET],
@@ -147,8 +168,13 @@ if (NODE_ENV === "production") {
   }
 }
 
-if (NODE_ENV !== "test" && !REDIS_URL) {
-  throw new Error("REDIS_URL is required outside the test environment");
+if (
+  NODE_ENV === "production" &&
+  (!UPSTASH_REDIS_REST_URL || !UPSTASH_REDIS_REST_TOKEN)
+) {
+  throw new Error(
+    "UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are required in production",
+  );
 }
 
 if (NODE_ENV !== "test" && !MONGO_URI) {
@@ -156,7 +182,9 @@ if (NODE_ENV !== "test" && !MONGO_URI) {
 }
 
 if (NODE_ENV !== "test" && (!value.SMTP_HOST || !value.SMTP_FROM)) {
-  throw new Error("SMTP_HOST and SMTP_FROM are required outside the test environment");
+  throw new Error(
+    "SMTP_HOST and SMTP_FROM are required outside the test environment",
+  );
 }
 
 if (Boolean(value.SMTP_USER) !== Boolean(value.SMTP_PASSWORD)) {
@@ -186,8 +214,7 @@ if (NODE_ENV === "production" && CORS_ORIGINS.includes("*")) {
 
 const COOKIE_SAME_SITE =
   value.COOKIE_SAME_SITE ?? (NODE_ENV === "production" ? "none" : "lax");
-const COOKIE_SECURE =
-  value.COOKIE_SECURE ?? NODE_ENV === "production";
+const COOKIE_SECURE = value.COOKIE_SECURE ?? NODE_ENV === "production";
 
 if (COOKIE_SAME_SITE === "none" && !COOKIE_SECURE) {
   throw new Error("COOKIE_SECURE must be true when COOKIE_SAME_SITE=none");
@@ -207,7 +234,8 @@ const envConfig = Object.freeze({
   PORT: value.PORT,
   API_PREFIX: value.API_PREFIX.replace(/\/+$/, ""),
   MONGO_URI,
-  REDIS_URL,
+  UPSTASH_REDIS_REST_URL,
+  UPSTASH_REDIS_REST_TOKEN,
   JWT_ACCESS_SECRET: value.JWT_ACCESS_SECRET,
   JWT_ISSUER: value.JWT_ISSUER,
   JWT_AUDIENCE: value.JWT_AUDIENCE,

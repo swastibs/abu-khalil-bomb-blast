@@ -7,7 +7,10 @@ import app from "../src/app.js";
 import User from "../src/modules/auth/auth.model.js";
 import AuthToken from "../src/modules/auth/models/auth-token.model.js";
 import RefreshToken from "../src/modules/auth/models/refresh-token.model.js";
-import { createAccessToken, hashToken } from "../src/modules/auth/utils/token.util.js";
+import {
+  createAccessToken,
+  hashToken,
+} from "../src/modules/auth/utils/token.util.js";
 
 const routeSuite = envConfig.MONGO_URI ? describe : describe.skip;
 const AUTH_PATH = `${envConfig.API_PREFIX}/auth`;
@@ -265,15 +268,9 @@ routeSuite("authentication routes", () => {
         .set("X-CSRF-Token", session.csrf.token)
         .send({});
 
-    const responses = await Promise.all([
-      refreshRequest(),
-      refreshRequest(),
-    ]);
+    const responses = await Promise.all([refreshRequest(), refreshRequest()]);
 
-    assert.deepEqual(
-      responses.map(({ status }) => status).sort(),
-      [200, 401],
-    );
+    assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 401]);
     assert.equal(
       await RefreshToken.countDocuments({
         userId: user._id,
@@ -290,14 +287,20 @@ routeSuite("authentication routes", () => {
     await request(app)
       .post(`${AUTH_PATH}/logout`)
       .set("Origin", CLIENT_ORIGIN)
-      .set("Cookie", `${singleSession.refreshCookie}; ${singleSession.csrf.cookie}`)
+      .set(
+        "Cookie",
+        `${singleSession.refreshCookie}; ${singleSession.csrf.cookie}`,
+      )
       .set("X-CSRF-Token", singleSession.csrf.token)
       .send({})
       .expect(200);
     await request(app)
       .post(`${AUTH_PATH}/refresh-token`)
       .set("Origin", CLIENT_ORIGIN)
-      .set("Cookie", `${singleSession.refreshCookie}; ${singleSession.csrf.cookie}`)
+      .set(
+        "Cookie",
+        `${singleSession.refreshCookie}; ${singleSession.csrf.cookie}`,
+      )
       .set("X-CSRF-Token", singleSession.csrf.token)
       .send({})
       .expect(401);

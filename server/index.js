@@ -5,18 +5,21 @@ import chalk from "chalk";
 import connectDB from "./src/common/config/db.js";
 import { closeRedis, connectRedis } from "./src/common/config/redis.js";
 import envConfig from "./src/common/config/envConfig.js";
-import app from "./src/app.js";
 import logger from "./src/common/utils/logger.js";
 
 export async function startServer() {
   try {
-    await connectDB();
     await connectRedis();
+    const { default: app } = await import("./src/app.js");
+    await connectDB();
+    return await listen(app);
   } catch (error) {
     await Promise.allSettled([mongoose.disconnect(), closeRedis()]);
     throw error;
   }
+}
 
+async function listen(app) {
   const server = createServer(app);
 
   try {
@@ -47,10 +50,7 @@ export async function startServer() {
       `Server is running on ${chalk.greenBright(url)} in ${chalk.yellowBright(envConfig.NODE_ENV)} mode`,
     );
   } else {
-    logger.info(
-      { url, environment: envConfig.NODE_ENV },
-      "Server listening",
-    );
+    logger.info({ url, environment: envConfig.NODE_ENV }, "Server listening");
   }
 
   return server;

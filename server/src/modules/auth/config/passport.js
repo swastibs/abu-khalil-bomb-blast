@@ -105,9 +105,9 @@ const verifiedEmailFromProfile = (provider, profile) => {
     };
   }
 
-  const verifiedEmail = profile.emails?.find(
-    ({ verified, primary }) => verified && primary,
-  ) ?? profile.emails?.find(({ verified }) => verified);
+  const verifiedEmail =
+    profile.emails?.find(({ verified, primary }) => verified && primary) ??
+    profile.emails?.find(({ verified }) => verified);
 
   return {
     email: verifiedEmail?.value?.trim().toLowerCase() ?? null,
@@ -152,8 +152,8 @@ export const hasOAuthProvider = (provider) => {
   const credentials = providerCredentials[provider];
   return Boolean(
     credentials?.clientID &&
-      credentials.clientSecret &&
-      credentials.callbackURL,
+    credentials.clientSecret &&
+    credentials.callbackURL,
   );
 };
 

@@ -4,9 +4,7 @@ import { createServer, get } from "node:http";
 import Joi from "joi";
 import app from "../src/app.js";
 import BaseDto from "../src/common/dto/baseDto.js";
-import envConfig, {
-  resolveMongoUri,
-} from "../src/common/config/envConfig.js";
+import envConfig, { resolveMongoUri } from "../src/common/config/envConfig.js";
 import validate from "../src/common/middleware/validate.middleware.js";
 import asyncHandler from "../src/common/utils/asyncHandler.js";
 

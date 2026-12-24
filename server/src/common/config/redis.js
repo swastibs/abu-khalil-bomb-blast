@@ -1,33 +1,29 @@
-import { createClient } from "redis";
+import { redis } from "../../../lib/redis.ts";
 import envConfig from "./envConfig.js";
 import logger from "../utils/logger.js";
 
-export const redisClient = envConfig.REDIS_URL
-  ? createClient({ url: envConfig.REDIS_URL })
-  : null;
-
-redisClient?.on("error", (error) => {
-  logger.error(
-    { errorName: error.name, errorCode: error.code },
-    "Redis client error",
-  );
-});
+export const redisClient = redis;
+export const upstashRedis = redis;
 
 export const connectRedis = async () => {
-  if (!redisClient) {
-    if (envConfig.NODE_ENV === "test") return null;
-    throw new Error("REDIS_URL is required to initialize shared rate limiting");
-  }
+  try {
+    if (redisClient) {
+      await redisClient.ping();
+      return redisClient;
+    }
 
-  if (!redisClient.isOpen) {
-    await redisClient.connect();
+    if (envConfig.NODE_ENV === "production") {
+      throw new Error("Upstash Redis credentials are required in production");
+    }
+    return null;
+  } catch (error) {
+    if (envConfig.NODE_ENV === "production") throw error;
+    logger.warn(
+      { errorName: error.name, errorCode: error.code },
+      "Upstash Redis unavailable; using the in-process rate-limit store",
+    );
+    return null;
   }
-
-  return redisClient;
 };
 
-export const closeRedis = async () => {
-  if (redisClient?.isOpen) {
-    await redisClient.quit();
-  }
-};
+export const closeRedis = async () => {};

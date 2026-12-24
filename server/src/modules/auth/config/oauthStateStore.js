@@ -40,12 +40,7 @@ class OAuthStateStore {
   }
 
   verify(req, providedState, meta, callback) {
-    if (
-      !safeTokenCompare(
-        providedState,
-        req.cookies?.[this.cookieName],
-      )
-    ) {
+    if (!safeTokenCompare(providedState, req.cookies?.[this.cookieName])) {
       req.res.clearCookie(this.cookieName, this.cookieOptions());
       callback(null, false, { message: "Invalid OAuth state" });
       return;

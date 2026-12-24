@@ -53,7 +53,10 @@ app.get("/healthz", (req, res) =>
 
 app.get("/readyz", (req, res) => {
   const databaseReady = mongoose.connection.readyState === 1;
-  const redisReady = envConfig.NODE_ENV === "test" || redisClient?.isReady;
+  const redisReady =
+    envConfig.NODE_ENV === "test" ||
+    envConfig.NODE_ENV === "development" ||
+    Boolean(redisClient);
   const ready = databaseReady && redisReady;
 
   return res.status(ready ? 200 : 503).json({
