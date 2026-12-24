@@ -10,6 +10,7 @@
     "dev": "nodemon index.js",
     "start": "node index.js",
     "db:indexes": "node ./scripts/create-indexes.js",
+    "db:seed": "node ./scripts/seed.js",
     "test": "node ./scripts/validate-test-database.js && node --import ./scripts/env-setup.js --test",
     "test:coverage": "node ./scripts/validate-test-database.js && node --import ./scripts/env-setup.js --test --experimental-test-coverage --test-coverage-include='src/modules/*/*.service.js' --test-coverage-include='src/modules/auth/auth.controller.js' --test-coverage-lines=80 --test-coverage-functions=80",
     "test:unit": "node --import ./scripts/env-setup.js --test test/auth-model.test.js test/date-util.test.js test/server.test.js test/test-database.test.js"
