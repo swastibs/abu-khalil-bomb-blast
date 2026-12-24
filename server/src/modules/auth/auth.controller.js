@@ -12,6 +12,7 @@ import {
   OAUTH_EXCHANGE_TTL_MS,
   PASSWORD_RESET_TTL_MS,
   REFRESH_TOKEN_TTL_MS,
+  SESSION_MAX_LIFETIME_MS,
 } from "./auth.constants.js";
 import {
   createAccessToken,
@@ -21,7 +22,10 @@ import {
 import { comparePassword } from "./utils/password.util.js";
 import {
   clearAuthCookies,
+  OAUTH_EXCHANGE_COOKIE_NAME,
   issueCsrfToken as createCsrfToken,
+  clearOAuthExchangeCookie,
+  setOAuthExchangeCookie,
   setRefreshCookie,
 } from "./utils/cookie.util.js";
 import {
@@ -39,7 +43,8 @@ const publicUser = (user) => ({
   name: user.name ?? null,
   role: user.role,
   emailVerified: user.emailVerified,
-  preferences: user.preferences,
+  timezone: user.timezone,
+  theme: user.theme,
   createdAt: user.createdAt,
   updatedAt: user.updatedAt,
 });
@@ -70,7 +75,9 @@ const createRefreshTokenRecord = async (
   familyId = randomUUID(),
   session,
   rawToken = createOpaqueToken(),
+  sessionExpiresAt = new Date(Date.now() + SESSION_MAX_LIFETIME_MS),
 ) => {
+  const now = Date.now();
   await RefreshToken.create(
     [
       {
@@ -78,7 +85,10 @@ const createRefreshTokenRecord = async (
         tokenHash: hashToken(rawToken),
         familyId,
         tokenVersion: user.tokenVersion,
-        expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+        expiresAt: new Date(
+          Math.min(now + REFRESH_TOKEN_TTL_MS, sessionExpiresAt.getTime()),
+        ),
+        sessionExpiresAt,
       },
     ],
     session ? { session } : undefined,
@@ -137,10 +147,22 @@ export const register = async (req, res) => {
     user = await User.create({
       email: req.body.email,
       name: req.body.name,
-      password: req.body.password,
     });
   } catch (error) {
     if (error.code !== 11000) throw error;
+    user = await User.findOne({
+      email: req.body.email,
+      emailVerified: false,
+      isActive: true,
+    }).select("+password");
+    if (user) {
+      user.password = undefined;
+      user.name = req.body.name;
+      await user.save();
+    }
+  }
+
+  if (!user) {
     await waitForEmailResponseFloor(startedAt);
     return ApiResponse.accepted(res, EMAIL_RESPONSE);
   }
@@ -175,8 +197,9 @@ export const verifyEmail = async (req, res) => {
     if (!tokenRecord?.userId) return;
 
     const user = await User.findById(tokenRecord.userId).session(session);
-    if (!user || user.isActive === false) return;
+    if (!user || user.isActive === false || user.emailVerified) return;
 
+    user.password = req.body.password;
     user.emailVerified = true;
     user.emailVerifiedAt = now;
     await user.save({ session });
@@ -241,7 +264,14 @@ const rotateRefreshToken = async (rawToken) => {
       return;
     }
 
-    if (currentToken.revokedAt || currentToken.expiresAt <= now) return;
+    if (
+      currentToken.revokedAt ||
+      currentToken.expiresAt <= now ||
+      !currentToken.sessionExpiresAt ||
+      currentToken.sessionExpiresAt <= now
+    ) {
+      return;
+    }
 
     const user = await User.findById(currentToken.userId).session(session);
     if (
@@ -294,6 +324,7 @@ const rotateRefreshToken = async (rawToken) => {
       currentToken.familyId,
       session,
       nextToken,
+      currentToken.sessionExpiresAt,
     );
     outcome = { user, nextToken };
   });
@@ -403,6 +434,8 @@ export const resetPassword = async (req, res) => {
 
     user.password = req.body.password;
     user.tokenVersion += 1;
+    user.emailVerified = true;
+    user.emailVerifiedAt ??= now;
     await user.save({ session });
     await RefreshToken.updateMany(
       { userId: String(user._id), revokedAt: null },
@@ -493,34 +526,25 @@ export const oauthCallback = async (req, res) => {
   });
 
   if (user) {
-    if (state.linkUserId && String(user._id) !== state.linkUserId) {
-      throw ApiError.forbidden("OAuth account cannot be linked");
-    }
-
     if (!user.isActive) {
       throw ApiError.unauthorized("OAuth authentication failed");
     }
-  } else if (state.linkUserId) {
-    user = await User.findById(state.linkUserId);
-    if (
-      !user ||
-      !user.isActive ||
-      !user.emailVerified ||
-      user.email !== profile.email
-    ) {
-      throw ApiError.forbidden("OAuth account cannot be linked");
+    if (!user.emailVerified) {
+      user.password = undefined;
+      user.emailVerified = true;
+      user.emailVerifiedAt = new Date();
+      await user.save();
     }
-
-    user.oauthAccounts.push({
-      provider: profile.provider,
-      providerId: profile.providerId,
-    });
-    await user.save();
   } else {
     user = await User.findOne({ email: profile.email });
     if (user) {
-      if (!user.isActive || !user.emailVerified || !profile.emailVerified) {
+      if (!user.isActive) {
         throw ApiError.unauthorized("OAuth authentication failed");
+      }
+      if (!user.emailVerified) {
+        user.password = undefined;
+        user.emailVerified = true;
+        user.emailVerifiedAt = new Date();
       }
       user.oauthAccounts.push({
         provider: profile.provider,
@@ -551,22 +575,28 @@ export const oauthCallback = async (req, res) => {
     expiresAt: new Date(Date.now() + OAUTH_EXCHANGE_TTL_MS),
   });
 
+  setOAuthExchangeCookie(res, exchangeCode, OAUTH_EXCHANGE_TTL_MS);
   const redirectUrl = new URL("/oauth/callback", `${envConfig.FRONTEND_URL}/`);
-  redirectUrl.searchParams.set("code", exchangeCode);
   res.setHeader("Cache-Control", "no-store");
   return res.redirect(303, redirectUrl.toString());
 };
 
 export const oauthExchange = async (req, res) => {
   const now = new Date();
+  const exchangeCode = req.cookies[OAUTH_EXCHANGE_COOKIE_NAME];
   let result = null;
+
+  if (!exchangeCode) {
+    clearOAuthExchangeCookie(res);
+    throw ApiError.unauthorized("OAuth exchange code is invalid or expired");
+  }
 
   await withSession(async (session) => {
     result = null;
     const code = await AuthToken.findOneAndUpdate(
       {
         purpose: "oauth_exchange",
-        tokenHash: hashToken(req.body.code),
+        tokenHash: hashToken(exchangeCode),
         consumedAt: null,
         expiresAt: { $gt: now },
       },
@@ -587,8 +617,10 @@ export const oauthExchange = async (req, res) => {
   });
 
   if (!result) {
+    clearOAuthExchangeCookie(res);
     throw ApiError.unauthorized("OAuth exchange code is invalid or expired");
   }
 
+  clearOAuthExchangeCookie(res);
   return setSessionResponse(res, result.user, result.refreshToken);
 };

@@ -6,6 +6,15 @@ import { safeTokenCompare } from "../utils/token.util.js";
 export const requireTrustedOrigin = (req, res, next) => {
   const origin = req.get("origin");
 
+  if (
+    !origin &&
+    req.method === "GET" &&
+    req.path === "/csrf-token" &&
+    envConfig.CORS_ORIGINS.includes(`${req.protocol}://${req.get("host")}`)
+  ) {
+    return next();
+  }
+
   if (!origin || !envConfig.CORS_ORIGINS.includes(origin)) {
     return next(ApiError.forbidden("Request origin is not allowed"));
   }

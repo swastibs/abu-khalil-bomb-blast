@@ -1,0 +1,63 @@
+name: Server CI
+
+on:
+  push:
+    paths:
+      - "server/**"
+      - ".github/workflows/server.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/server.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.30.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: server/.nvmrc
+          cache: pnpm
+          cache-dependency-path: server/pnpm-lock.yaml
+      - name: Install dependencies
+        working-directory: server
+        run: pnpm install --frozen-lockfile
+      - name: Audit dependencies
+        working-directory: server
+        run: pnpm audit --audit-level high
+      - name: Start MongoDB replica set
+        run: |
+          docker run --detach --name atomictask-mongodb --publish 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
+          for attempt in $(seq 1 30); do
+            if docker exec atomictask-mongodb mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q 1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec atomictask-mongodb mongosh --quiet --eval 'rs.initiate({_id: "rs0", members: [{_id: 0, host: "127.0.0.1:27017"}]})'
+          for attempt in $(seq 1 30); do
+            if docker exec atomictask-mongodb mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "MongoDB replica set did not become ready" >&2
+          exit 1
+      - name: Check JavaScript syntax
+        working-directory: server
+        run: find src test scripts -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Run test suite
+        working-directory: server
+        env:
+          MONGO_URI_TEST: mongodb://127.0.0.1:27017/atomictask_test?replicaSet=rs0
+        run: pnpm test:coverage
+      - name: Build API container
+        working-directory: server
+        run: docker build --file Dockerfile --tag atomictask-api:ci-check .

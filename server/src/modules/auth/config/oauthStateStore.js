@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import AuthToken from "../models/auth-token.model.js";
 import envConfig from "../../../common/config/envConfig.js";
+import { OAUTH_STATE_TTL_MS } from "../auth.constants.js";
 import { hashToken, safeTokenCompare } from "../utils/token.util.js";
 
 class OAuthStateStore {
@@ -8,6 +9,7 @@ class OAuthStateStore {
     this.provider = provider;
     this.cookieName = `oauthState_${provider}`;
     this.cookiePath = new URL(callbackUrl).pathname;
+    this.expiresAtMilliseconds = OAUTH_STATE_TTL_MS;
   }
 
   cookieOptions() {
@@ -16,21 +18,19 @@ class OAuthStateStore {
       secure: envConfig.COOKIE_SECURE,
       sameSite: "lax",
       path: this.cookiePath,
-      maxAge: 10 * 60 * 1000,
+      maxAge: this.expiresAtMilliseconds,
     };
   }
 
   store(req, state, meta, callback) {
     const rawState = randomBytes(32).toString("base64url");
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-    const linkUserId = req.user?._id ? String(req.user._id) : null;
+    const expiresAt = new Date(Date.now() + this.expiresAtMilliseconds);
 
     AuthToken.create({
-      userId: linkUserId,
       purpose: "oauth_state",
       tokenHash: hashToken(rawState),
       expiresAt,
-      metadata: { provider: this.provider, linkUserId },
+      metadata: { provider: this.provider },
     })
       .then(() => {
         req.res.cookie(this.cookieName, rawState, this.cookieOptions());

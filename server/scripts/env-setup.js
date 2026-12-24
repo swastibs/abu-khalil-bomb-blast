@@ -1,8 +1,21 @@
 process.env.NODE_ENV = "test";
 process.env.JWT_ACCESS_SECRET =
   "test-only-access-secret-not-for-deployment-32-bytes";
-process.env.OAUTH_STATE_SECRET =
-  "test-only-oauth-state-secret-not-for-deployment";
 process.env.CORS_ORIGINS = "http://localhost:3000";
 process.env.RATE_LIMIT_MAX = "10000";
-process.env.AUTH_RATE_LIMIT_MAX = "10000";
+process.env.AUTH_RATE_LIMIT_MAX = "5";
+process.env.TRUST_PROXY = "0";
+process.env.COOKIE_SECURE = "false";
+process.env.COOKIE_SAME_SITE = "lax";
+process.env.UPSTASH_REDIS_REST_URL = "";
+process.env.UPSTASH_REDIS_REST_TOKEN = "";
+process.env.SMTP_HOST = "";
+process.env.SMTP_USER = "";
+process.env.SMTP_PASSWORD = "";
+process.env.SMTP_FROM = "";
+process.env.GOOGLE_CLIENT_ID = "";
+process.env.GOOGLE_CLIENT_SECRET = "";
+process.env.GOOGLE_CALLBACK_URL = "";
+process.env.GITHUB_CLIENT_ID = "";
+process.env.GITHUB_CLIENT_SECRET = "";
+process.env.GITHUB_CALLBACK_URL = "";

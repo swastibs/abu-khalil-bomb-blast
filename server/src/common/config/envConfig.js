@@ -38,14 +38,13 @@ const environmentSchema = Joi.object({
     .uri({ scheme: ["mongodb", "mongodb+srv"] })
     .allow("")
     .default(""),
-  MONGO_URI: Joi.string()
+  MONGO_URI_TEST: Joi.string()
     .uri({ scheme: ["mongodb", "mongodb+srv"] })
     .allow("")
     .default(""),
   JWT_ACCESS_SECRET: Joi.string().min(32).required(),
   JWT_ISSUER: Joi.string().min(1).default("atomictask-api"),
   JWT_AUDIENCE: Joi.string().min(1).default("atomictask-client"),
-  OAUTH_STATE_SECRET: Joi.string().min(32).required(),
   CORS_ORIGINS: Joi.string().allow("").default("http://localhost:3000"),
   FRONTEND_URL: Joi.string()
     .uri({ scheme: ["http", "https"] })
@@ -54,13 +53,9 @@ const environmentSchema = Joi.object({
     .uri({ scheme: ["https"] })
     .allow(""),
   UPSTASH_REDIS_REST_TOKEN: Joi.string().allow(""),
-  COOKIE_SAME_SITE: Joi.string().valid("strict", "lax", "none"),
+  COOKIE_SAME_SITE: Joi.string().valid("lax").default("lax"),
   COOKIE_SECURE: Joi.boolean(),
-  TRUST_PROXY: Joi.alternatives().try(
-    Joi.boolean(),
-    Joi.number().integer().min(0),
-    Joi.string().valid("true", "false"),
-  ),
+  TRUST_PROXY: Joi.number().integer().min(0).default(0),
   GOOGLE_CLIENT_ID: Joi.string().allow("").default(""),
   GOOGLE_CLIENT_SECRET: Joi.string().allow("").default(""),
   GOOGLE_CALLBACK_URL: Joi.string()
@@ -85,13 +80,27 @@ const environmentSchema = Joi.object({
 }).unknown(true);
 
 export const resolveMongoUri = (nodeEnv, variables = process.env) => {
+  if (nodeEnv.toLowerCase() === "test") {
+    return variables.MONGO_URI_TEST?.trim() || null;
+  }
+
   const uriVariable = mongoUriVariableByEnvironment[nodeEnv.toLowerCase()];
 
   if (uriVariable) {
     return variables[uriVariable]?.trim() || null;
   }
 
-  return variables.MONGO_URI?.trim() || null;
+  return null;
+};
+
+export const resolveCookieSecure = (nodeEnv, override) => {
+  const secure = override ?? !["development", "test"].includes(nodeEnv);
+
+  if (["staging", "production"].includes(nodeEnv) && !secure) {
+    throw new Error("COOKIE_SECURE must be true in deployed environments");
+  }
+
+  return secure;
 };
 
 const { value, error } = environmentSchema.validate(process.env, {
@@ -114,7 +123,7 @@ const environmentAliases = {
 const NODE_ENV = environmentAliases[value.NODE_ENV] ?? value.NODE_ENV;
 const MONGO_URI =
   NODE_ENV === "test"
-    ? value.MONGO_URI.trim() || null
+    ? value.MONGO_URI_TEST.trim() || null
     : resolveMongoUri(value.NODE_ENV, value);
 const UPSTASH_REDIS_REST_URL = value.UPSTASH_REDIS_REST_URL?.trim() || null;
 const UPSTASH_REDIS_REST_TOKEN = value.UPSTASH_REDIS_REST_TOKEN?.trim() || null;
@@ -138,43 +147,43 @@ for (const origin of CORS_ORIGINS) {
   }
 }
 
-const requiredProductionVariables = [
-  ["MONGO_URI_PROD", MONGO_URI],
+const deployedEnvironment = ["staging", "production"].includes(NODE_ENV);
+const requiredDeployedVariables = [
+  [
+    NODE_ENV === "production" ? "MONGO_URI_PROD" : "MONGO_URI_STAGE",
+    MONGO_URI,
+  ],
   ["UPSTASH_REDIS_REST_URL", UPSTASH_REDIS_REST_URL],
   ["UPSTASH_REDIS_REST_TOKEN", UPSTASH_REDIS_REST_TOKEN],
-  ["CORS_ORIGINS", CORS_ORIGINS.length ? CORS_ORIGINS.join(",") : null],
-  ["GOOGLE_CLIENT_ID", value.GOOGLE_CLIENT_ID],
-  ["GOOGLE_CLIENT_SECRET", value.GOOGLE_CLIENT_SECRET],
-  ["GITHUB_CLIENT_ID", value.GITHUB_CLIENT_ID],
-  ["GITHUB_CLIENT_SECRET", value.GITHUB_CLIENT_SECRET],
+  [
+    "CORS_ORIGINS",
+    process.env.CORS_ORIGINS && CORS_ORIGINS.length
+      ? CORS_ORIGINS.join(",")
+      : null,
+  ],
+  ["FRONTEND_URL", process.env.FRONTEND_URL],
   ["SMTP_HOST", value.SMTP_HOST],
   ["SMTP_USER", value.SMTP_USER],
   ["SMTP_PASSWORD", value.SMTP_PASSWORD],
   ["SMTP_FROM", value.SMTP_FROM],
   ["SMTP_PORT", process.env.SMTP_PORT],
-  ["GOOGLE_CALLBACK_URL", value.GOOGLE_CALLBACK_URL],
-  ["GITHUB_CALLBACK_URL", value.GITHUB_CALLBACK_URL],
+  ["TRUST_PROXY", process.env.TRUST_PROXY],
 ];
 
-if (NODE_ENV === "production") {
-  const missingVariables = requiredProductionVariables
+if (deployedEnvironment) {
+  const missingVariables = requiredDeployedVariables
     .filter(([, configuredValue]) => !configuredValue)
     .map(([name]) => name);
 
   if (missingVariables.length) {
     throw new Error(
-      `Missing required production environment variables: ${missingVariables.join(", ")}`,
+      `Missing required ${NODE_ENV} environment variables: ${missingVariables.join(", ")}`,
     );
   }
 }
 
-if (
-  NODE_ENV === "production" &&
-  (!UPSTASH_REDIS_REST_URL || !UPSTASH_REDIS_REST_TOKEN)
-) {
-  throw new Error(
-    "UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are required in production",
-  );
+if (NODE_ENV === "production" && CORS_ORIGINS.includes("*")) {
+  throw new Error("CORS_ORIGINS must not contain * in production");
 }
 
 if (NODE_ENV !== "test" && !MONGO_URI) {
@@ -195,6 +204,7 @@ for (const provider of ["GOOGLE", "GITHUB"]) {
   const hasAnyProviderConfig = [
     value[`${provider}_CLIENT_ID`],
     value[`${provider}_CLIENT_SECRET`],
+    value[`${provider}_CALLBACK_URL`],
   ].some(Boolean);
   const hasCompleteProviderConfig =
     value[`${provider}_CLIENT_ID`] &&
@@ -208,26 +218,10 @@ for (const provider of ["GOOGLE", "GITHUB"]) {
   }
 }
 
-if (NODE_ENV === "production" && CORS_ORIGINS.includes("*")) {
-  throw new Error("CORS_ORIGINS must not contain * in production");
-}
+const COOKIE_SAME_SITE = value.COOKIE_SAME_SITE;
+const COOKIE_SECURE = resolveCookieSecure(NODE_ENV, value.COOKIE_SECURE);
 
-const COOKIE_SAME_SITE =
-  value.COOKIE_SAME_SITE ?? (NODE_ENV === "production" ? "none" : "lax");
-const COOKIE_SECURE = value.COOKIE_SECURE ?? NODE_ENV === "production";
-
-if (COOKIE_SAME_SITE === "none" && !COOKIE_SECURE) {
-  throw new Error("COOKIE_SECURE must be true when COOKIE_SAME_SITE=none");
-}
-
-const TRUST_PROXY =
-  typeof value.TRUST_PROXY === "string" && /^\d+$/.test(value.TRUST_PROXY)
-    ? Number(value.TRUST_PROXY)
-    : value.TRUST_PROXY === "true"
-      ? true
-      : value.TRUST_PROXY === "false" || value.TRUST_PROXY === undefined
-        ? false
-        : value.TRUST_PROXY;
+const TRUST_PROXY = value.TRUST_PROXY;
 
 const envConfig = Object.freeze({
   NODE_ENV,
@@ -239,7 +233,6 @@ const envConfig = Object.freeze({
   JWT_ACCESS_SECRET: value.JWT_ACCESS_SECRET,
   JWT_ISSUER: value.JWT_ISSUER,
   JWT_AUDIENCE: value.JWT_AUDIENCE,
-  OAUTH_STATE_SECRET: value.OAUTH_STATE_SECRET,
   CORS_ORIGINS,
   FRONTEND_URL: value.FRONTEND_URL.replace(/\/+$/, ""),
   COOKIE_SAME_SITE,

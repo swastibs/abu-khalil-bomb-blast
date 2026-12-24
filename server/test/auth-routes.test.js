@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import mongoose from "mongoose";
@@ -7,14 +8,33 @@ import app from "../src/app.js";
 import User from "../src/modules/auth/auth.model.js";
 import AuthToken from "../src/modules/auth/models/auth-token.model.js";
 import RefreshToken from "../src/modules/auth/models/refresh-token.model.js";
+import { assertSafeTestDatabase } from "../scripts/database-safety.js";
+import { assertUniqueIndexesPresent } from "../src/common/config/db.js";
 import {
   createAccessToken,
   hashToken,
 } from "../src/modules/auth/utils/token.util.js";
+import * as authController from "../src/modules/auth/auth.controller.js";
 
-const routeSuite = envConfig.MONGO_URI ? describe : describe.skip;
 const AUTH_PATH = `${envConfig.API_PREFIX}/auth`;
 const CLIENT_ORIGIN = "http://localhost:3000";
+const AUTH_TEST_EMAILS = [
+  "new@example.com",
+  "pre-hijack@example.com",
+  "verify@example.com",
+  "login-limit@example.com",
+  "other-login-limit@example.com",
+  "reset@example.com",
+  "oauth-only@example.com",
+  "me-limit@example.com",
+  "oauth-claim@example.com",
+];
+const authTestUsersQuery = {
+  $or: [
+    { email: { $regex: "^auth-" } },
+    { email: { $in: AUTH_TEST_EMAILS } },
+  ],
+};
 
 const getCsrfToken = async () => {
   const response = await request(app)
@@ -35,7 +55,7 @@ const cookieFrom = (response, name) =>
     ?.split(";")[0];
 
 const createUser = async ({
-  email = "auth-user@example.com",
+  email = `auth-${randomUUID()}@example.com`,
   password = "Strong-password-123",
   oauthAccounts = [],
 } = {}) => {
@@ -47,6 +67,7 @@ const createUser = async ({
     emailVerifiedAt: new Date(),
     oauthAccounts,
   });
+
   await user.save();
   return user;
 };
@@ -68,19 +89,24 @@ const createSession = async (user) => {
   };
 };
 
-routeSuite("authentication routes", () => {
+describe("authentication routes", () => {
   before(async () => {
-    await mongoose.connect(envConfig.MONGO_URI);
+    const testDatabaseUri = assertSafeTestDatabase(envConfig.MONGO_URI);
+    await mongoose.connect(testDatabaseUri);
     await Promise.all([User.init(), AuthToken.init(), RefreshToken.init()]);
+    await Promise.all(
+      [User, AuthToken, RefreshToken].map(assertUniqueIndexesPresent),
+    );
   });
 
   after(async () => {
+    await User.deleteMany(authTestUsersQuery);
     await mongoose.disconnect();
   });
 
   beforeEach(async () => {
     await Promise.all([
-      User.deleteMany({}),
+      User.deleteMany(authTestUsersQuery),
       AuthToken.deleteMany({}),
       RefreshToken.deleteMany({}),
     ]);
@@ -103,7 +129,6 @@ routeSuite("authentication routes", () => {
       .send({
         email: "new@example.com",
         name: "New User",
-        password: "Strong-password-123",
       })
       .expect(403);
   });
@@ -112,8 +137,17 @@ routeSuite("authentication routes", () => {
     const body = {
       email: "new@example.com",
       name: "New User",
-      password: "Strong-password-123",
     };
+
+    await request(app)
+      .post(`${AUTH_PATH}/register`)
+      .set("Origin", CLIENT_ORIGIN)
+      .send({
+        email: "attacker-controlled@example.com",
+        name: "Attacker",
+        password: "Attacker-password-123",
+      })
+      .expect(400);
 
     const first = await request(app)
       .post(`${AUTH_PATH}/register`)
@@ -128,6 +162,45 @@ routeSuite("authentication routes", () => {
 
     assert.deepEqual(first.body, duplicate.body);
     assert.equal(await User.countDocuments({ email: body.email }), 1);
+    assert.equal(
+      (await User.findOne({ email: body.email }).select("+password")).password,
+      undefined,
+    );
+  });
+
+  it("replaces a pending signup password with the inbox owner's password", async () => {
+    const user = await new User({
+      email: "pre-hijack@example.com",
+      name: "Pending User",
+      password: "Attacker-password-123",
+    }).save();
+    const body = { email: user.email, name: "Inbox Owner" };
+
+    await request(app)
+      .post(`${AUTH_PATH}/register`)
+      .set("Origin", CLIENT_ORIGIN)
+      .send(body)
+      .expect(202);
+
+    const pendingUser = await User.findById(user._id).select("+password");
+    assert.equal(pendingUser.password, undefined);
+
+    const token = "inbox-owned-verification-token-value";
+    await AuthToken.create({
+      userId: user._id,
+      purpose: "verify_email",
+      tokenHash: hashToken(token),
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await request(app)
+      .post(`${AUTH_PATH}/verify-email`)
+      .set("Origin", CLIENT_ORIGIN)
+      .send({ token, password: "Victim-password-123" })
+      .expect(200);
+
+    const verifiedUser = await User.findById(user._id).select("+password");
+    assert.equal(await verifiedUser.comparePassword("Victim-password-123"), true);
+    assert.equal(await verifiedUser.comparePassword("Attacker-password-123"), false);
   });
 
   it("verifies email once and sends indistinguishable resend responses", async () => {
@@ -147,7 +220,7 @@ routeSuite("authentication routes", () => {
     await request(app)
       .post(`${AUTH_PATH}/verify-email`)
       .set("Origin", CLIENT_ORIGIN)
-      .send({ token })
+      .send({ token, password: "Inbox-owner-password-123" })
       .expect(200);
     await request(app)
       .post(`${AUTH_PATH}/verify-email`)
@@ -216,6 +289,44 @@ routeSuite("authentication routes", () => {
       ),
       /SameSite=Lax/i,
     );
+  });
+
+  it("does not allow refresh beyond the absolute session lifetime", async () => {
+    const user = await createUser();
+    const session = await createSession(user);
+    const rawRefreshToken = session.refreshCookie.split("=")[1];
+
+    await RefreshToken.updateOne(
+      { tokenHash: hashToken(rawRefreshToken) },
+      { $set: { sessionExpiresAt: new Date(Date.now() - 1_000) } },
+    );
+
+    await request(app)
+      .post(`${AUTH_PATH}/refresh-token`)
+      .set("Origin", CLIENT_ORIGIN)
+      .set("Cookie", `${session.refreshCookie}; ${session.csrf.cookie}`)
+      .set("X-CSRF-Token", session.csrf.token)
+      .send({})
+      .expect(401);
+  });
+
+  it("limits failed login attempts by account without locking another account", async () => {
+    const user = await createUser({ email: "login-limit@example.com" });
+    const otherUser = await createUser({ email: "other-login-limit@example.com" });
+    const csrf = await getCsrfToken();
+    const login = (email) =>
+      request(app)
+        .post(`${AUTH_PATH}/login`)
+        .set("Origin", CLIENT_ORIGIN)
+        .set("Cookie", csrf.cookie)
+        .set("X-CSRF-Token", csrf.token)
+        .send({ email, password: "incorrect-password" });
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await login(user.email).expect(401);
+    }
+    await login(user.email).expect(429);
+    await login(otherUser.email).expect(401);
   });
 
   it("rotates refresh tokens and revokes the family after reuse", async () => {
@@ -320,6 +431,9 @@ routeSuite("authentication routes", () => {
 
   it("does not reveal password-reset eligibility and consumes reset tokens", async () => {
     const user = await createUser({ email: "reset@example.com" });
+    user.emailVerified = false;
+    user.emailVerifiedAt = null;
+    await user.save();
     const existing = await request(app)
       .post(`${AUTH_PATH}/forgot-password`)
       .set("Origin", CLIENT_ORIGIN)
@@ -349,7 +463,10 @@ routeSuite("authentication routes", () => {
       .set("Origin", CLIENT_ORIGIN)
       .send({ token, password: "Another-strong-password-123" })
       .expect(400);
-    assert.equal((await User.findById(user._id)).tokenVersion, 1);
+    const resetUser = await User.findById(user._id);
+    assert.equal(resetUser.tokenVersion, 1);
+    assert.equal(resetUser.emailVerified, true);
+    assert.ok(resetUser.emailVerifiedAt);
   });
 
   it("changes passwords only for local accounts and invalidates access tokens", async () => {
@@ -396,7 +513,7 @@ routeSuite("authentication routes", () => {
       .expect(400);
   });
 
-  it("protects the profile route and exchanges OAuth codes once", async () => {
+  it("protects the profile route and exchanges cookie-bound OAuth codes once", async () => {
     const user = await createUser();
     await request(app).get(`${AUTH_PATH}/me`).expect(401);
 
@@ -408,7 +525,6 @@ routeSuite("authentication routes", () => {
     assert.equal(profile.body.data.user.email, user.email);
     assert.equal(profile.body.data.user.password, undefined);
 
-    const csrf = await getCsrfToken();
     const code = "oauth-exchange-code-value-long-enough";
     await AuthToken.create({
       userId: user._id,
@@ -419,32 +535,104 @@ routeSuite("authentication routes", () => {
     const exchange = await request(app)
       .post(`${AUTH_PATH}/oauth/exchange`)
       .set("Origin", CLIENT_ORIGIN)
-      .set("Cookie", csrf.cookie)
-      .set("X-CSRF-Token", csrf.token)
-      .send({ code })
+      .set("Cookie", `oauthExchange=${code}`)
+      .send({})
       .expect(200);
 
     assert.match(exchange.headers.authorization, /^Bearer /);
+    assert.match(
+      exchange.headers["set-cookie"].find((cookie) =>
+        cookie.startsWith("oauthExchange="),
+      ),
+      /HttpOnly/,
+    );
     await request(app)
       .post(`${AUTH_PATH}/oauth/exchange`)
       .set("Origin", CLIENT_ORIGIN)
-      .set("Cookie", csrf.cookie)
-      .set("X-CSRF-Token", csrf.token)
-      .send({ code })
+      .set("Cookie", `oauthExchange=${code}`)
+      .send({})
       .expect(401);
   });
 
-  it("fails safely when OAuth providers are unconfigured", async () => {
+  it("redirects OAuth failures to the frontend when providers are unconfigured", async () => {
     for (const provider of ["google", "github"]) {
       await request(app)
         .get(`${AUTH_PATH}/${provider}`)
         .set("Origin", CLIENT_ORIGIN)
-        .expect(503);
+        .expect(303)
+        .expect("Location", new RegExp(`/oauth/error\\?reason=oauth_failed`));
       await request(app)
         .get(`${AUTH_PATH}/${provider}/callback`)
         .set("Origin", CLIENT_ORIGIN)
         .query({ state: "a".repeat(32) })
-        .expect(503);
+        .expect(303)
+        .expect("Location", new RegExp(`/oauth/error\\?reason=oauth_failed`));
     }
+  });
+
+  it("accepts a same-origin CSRF-token GET without an Origin header", async () => {
+    await request(app)
+      .get(`${AUTH_PATH}/csrf-token`)
+      .set("Host", "localhost:3000")
+      .expect(200);
+  });
+
+  it("rate-limits authenticated profile reads", async () => {
+    const user = await createUser({ email: "me-limit@example.com" });
+    const accessToken = createAccessToken(user);
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await request(app)
+        .get(`${AUTH_PATH}/me`)
+        .set("Authorization", `Bearer ${accessToken}`)
+        .expect(200);
+    }
+
+    await request(app)
+      .get(`${AUTH_PATH}/me`)
+      .set("Authorization", `Bearer ${accessToken}`)
+      .expect(429);
+  });
+
+  it("lets a verified OAuth provider claim an unverified pending account", async () => {
+    const pending = await new User({
+      email: "oauth-claim@example.com",
+      name: "Pending User",
+      password: "Attacker-password-123",
+    }).save();
+    const cookies = {};
+    let redirectedUrl;
+    const response = {
+      setHeader() {},
+      cookie(name, value, options) {
+        cookies[name] = { value, options };
+      },
+      redirect(status, url) {
+        assert.equal(status, 303);
+        redirectedUrl = url;
+      },
+    };
+
+    await authController.oauthCallback(
+      {
+        oauthProfile: {
+          provider: "google",
+          providerId: "google-inbox-owner",
+          email: pending.email,
+          emailVerified: true,
+          name: "Inbox Owner",
+        },
+        oauthState: { provider: "google" },
+      },
+      response,
+    );
+
+    const claimed = await User.findById(pending._id).select("+password");
+    assert.equal(claimed.emailVerified, true);
+    assert.equal(claimed.password, undefined);
+    assert.equal(claimed.oauthAccounts[0].providerId, "google-inbox-owner");
+    assert.equal(cookies.oauthExchange.options.httpOnly, true);
+    assert.equal(cookies.oauthExchange.options.sameSite, "lax");
+    assert.equal(new URL(redirectedUrl).searchParams.has("code"), false);
   });
 });

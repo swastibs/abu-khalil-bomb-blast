@@ -1,37 +1,66 @@
 import express from "express";
 import passport from "passport";
-import ApiError from "../../common/utils/apiError.js";
+import envConfig from "../../common/config/envConfig.js";
+import logger from "../../common/utils/logger.js";
 import asyncHandler from "../../common/utils/asyncHandler.js";
 import requireOAuthProvider from "./middlewares/oauthProvider.middleware.js";
 import {
   authenticate,
   authenticateLocal,
-  optionalAuthenticate,
 } from "./middlewares/authenticate.middleware.js";
 import {
   requireCsrfToken,
   requireTrustedOrigin,
 } from "./middlewares/csrf.middleware.js";
 import {
-  authRateLimiter,
+  changePasswordRateLimiter,
   forgotPasswordRateLimiter,
   loginRateLimiter,
+  logoutAllRateLimiter,
+  meRateLimiter,
+  refreshTokenRateLimiter,
   registerRateLimiter,
   resetPasswordRateLimiter,
   verificationRateLimiter,
 } from "./middlewares/rateLimit.middleware.js";
-import validate from "./middlewares/validate.middleware.js";
+import validate from "../../common/middleware/validate.middleware.js";
 import { authSchemas } from "./validators/auth.validator.js";
 import * as authController from "./auth.controller.js";
+import { clearOAuthExchangeCookie } from "./utils/cookie.util.js";
 
 const router = express.Router();
 
 const controller = (handler) => asyncHandler(handler);
 
+const redirectOAuthFailure = (res) => {
+  clearOAuthExchangeCookie(res);
+  const redirectUrl = new URL("/oauth/error", `${envConfig.FRONTEND_URL}/`);
+  redirectUrl.searchParams.set("reason", "oauth_failed");
+  res.setHeader("Cache-Control", "no-store");
+  return res.redirect(303, redirectUrl.toString());
+};
+
+const oauthErrorHandler = (error, req, res, next) => {
+  if (res.headersSent) return next(error);
+
+  if (!Number.isInteger(error.statusCode) || error.statusCode >= 500) {
+    logger.error(
+      {
+        requestId: req.id,
+        errorName: error.name,
+        errorCode: error.code,
+      },
+      "OAuth flow failed",
+    );
+  }
+
+  return redirectOAuthFailure(res);
+};
+
 const authenticateOAuth = (provider) => (req, res, next) =>
   passport.authenticate(provider, { session: false }, (error, profile) => {
     if (error || !profile) {
-      return next(ApiError.unauthorized("OAuth authentication failed"));
+      return redirectOAuthFailure(res);
     }
 
     req.oauthProfile = profile;
@@ -39,15 +68,12 @@ const authenticateOAuth = (provider) => (req, res, next) =>
   })(req, res, next);
 
 const startOAuth = (provider) => [
-  authRateLimiter,
   validate(authSchemas.empty),
   requireOAuthProvider(provider),
-  optionalAuthenticate,
   passport.authenticate(provider, { session: false }),
 ];
 
 const finishOAuth = (provider) => [
-  authRateLimiter,
   validate(authSchemas.oauthCallback),
   requireOAuthProvider(provider),
   authenticateOAuth(provider),
@@ -94,6 +120,7 @@ router.post(
   "/refresh-token",
   validate(authSchemas.refreshToken),
   requireTrustedOrigin,
+  refreshTokenRateLimiter,
   requireCsrfToken,
   controller(authController.refreshToken),
 );
@@ -109,6 +136,7 @@ router.post(
   validate(authSchemas.empty),
   requireTrustedOrigin,
   authenticate,
+  logoutAllRateLimiter,
   controller(authController.logoutAll),
 );
 router.post(
@@ -130,25 +158,25 @@ router.patch(
   validate(authSchemas.changePassword),
   requireTrustedOrigin,
   authenticate,
+  changePasswordRateLimiter,
   controller(authController.changePassword),
 );
 router.get(
   "/me",
   validate(authSchemas.empty),
   authenticate,
+  meRateLimiter,
   controller(authController.getMe),
 );
 
-router.get("/google", ...startOAuth("google"));
-router.get("/google/callback", ...finishOAuth("google"));
-router.get("/github", ...startOAuth("github"));
-router.get("/github/callback", ...finishOAuth("github"));
+router.get("/google", ...startOAuth("google"), oauthErrorHandler);
+router.get("/google/callback", ...finishOAuth("google"), oauthErrorHandler);
+router.get("/github", ...startOAuth("github"), oauthErrorHandler);
+router.get("/github/callback", ...finishOAuth("github"), oauthErrorHandler);
 router.post(
   "/oauth/exchange",
-  authRateLimiter,
   validate(authSchemas.oauthExchange),
   requireTrustedOrigin,
-  requireCsrfToken,
   controller(authController.oauthExchange),
 );
 

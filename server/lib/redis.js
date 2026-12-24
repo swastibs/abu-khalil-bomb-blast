@@ -14,11 +14,7 @@ export const redis =
       })
     : null;
 
-export const createUpstashRatelimit = (
-  prefix: string,
-  limit: number,
-  windowMs: number,
-) => {
+export const createUpstashRatelimit = (prefix, limit, windowMs) => {
   if (!redis) return null;
 
   return new Ratelimit({

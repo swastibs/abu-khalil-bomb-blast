@@ -94,7 +94,7 @@ const providerCredentials = {
   },
 };
 
-const verifiedEmailFromProfile = (provider, profile) => {
+export const verifiedEmailFromProfile = (provider, profile) => {
   if (provider === "google") {
     const email = profile.emails?.[0]?.value;
     return {
@@ -115,20 +115,22 @@ const verifiedEmailFromProfile = (provider, profile) => {
   };
 };
 
+export const buildProviderStrategyOptions = (provider, credentials) => ({
+  ...credentials,
+  passReqToCallback: true,
+  store: new OAuthStateStore(provider, credentials.callbackURL),
+  ...(provider === "google"
+    ? { scope: ["profile", "email"] }
+    : { scope: ["user:email"], allRawEmails: true }),
+});
+
 for (const provider of OAUTH_PROVIDERS) {
   const credentials = providerCredentials[provider];
   if (!credentials?.clientID || !credentials.clientSecret) continue;
 
   const Strategy = provider === "google" ? GoogleStrategy : GitHubStrategy;
   const strategy = new Strategy(
-    {
-      ...credentials,
-      passReqToCallback: true,
-      store: new OAuthStateStore(provider, credentials.callbackURL),
-      ...(provider === "google"
-        ? { scope: ["profile", "email"] }
-        : { scope: ["user:email"] }),
-    },
+    buildProviderStrategyOptions(provider, credentials),
     (req, accessToken, refreshToken, profile, done) => {
       const { email, verified } = verifiedEmailFromProfile(provider, profile);
       if (!email || !verified || !profile.id) {

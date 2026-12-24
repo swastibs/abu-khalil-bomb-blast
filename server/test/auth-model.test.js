@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import User from "../src/modules/auth/auth.model.js";
+import githubOAuth from "passport-github2";
+import {
+  buildProviderStrategyOptions,
+  verifiedEmailFromProfile,
+} from "../src/modules/auth/config/passport.js";
 
 describe("authentication user model", () => {
   it("normalizes email and creates UUID user IDs", async () => {
@@ -43,5 +48,24 @@ describe("authentication user model", () => {
 
     await assert.rejects(duplicateOAuthUser.validate(), /OAuth account/);
     await assert.rejects(oversizedPasswordUser.validate(), /72 UTF-8 bytes/);
+  });
+
+  it("requests raw verified GitHub email metadata", () => {
+    const options = buildProviderStrategyOptions("github", {
+      clientID: "test-client",
+      clientSecret: "test-secret",
+      callbackURL: "http://localhost:8080/api/v1/auth/github/callback",
+    });
+    const strategy = new githubOAuth.Strategy(options, () => {});
+
+    assert.equal(strategy._allRawEmails, true);
+    assert.deepEqual(
+      verifiedEmailFromProfile("github", {
+        emails: [
+          { value: "private@example.com", primary: false, verified: true },
+        ],
+      }),
+      { email: "private@example.com", verified: true },
+    );
   });
 });

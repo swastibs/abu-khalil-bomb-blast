@@ -1,7 +1,14 @@
 import ApiError from "../utils/apiError.js";
 
-const validate = (DtoClass) => (req, res, next) => {
-  const { error, value } = DtoClass.validate(req.body);
+const validate = (schema) => (req, res, next) => {
+  const { error, value } = schema.validate(
+    {
+      body: req.body ?? {},
+      query: req.query ?? {},
+      params: req.params ?? {},
+    },
+    { abortEarly: false, convert: true, stripUnknown: false },
+  );
 
   if (error) {
     return next(
@@ -15,7 +22,15 @@ const validate = (DtoClass) => (req, res, next) => {
     );
   }
 
-  req.body = value;
+  for (const source of ["body", "query", "params"]) {
+    Object.defineProperty(req, source, {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: value[source],
+    });
+  }
+
   return next();
 };
 

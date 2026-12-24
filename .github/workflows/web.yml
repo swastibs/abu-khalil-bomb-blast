@@ -1,0 +1,52 @@
+name: Web CI
+
+on:
+  push:
+    paths:
+      - "web/**"
+      - ".github/workflows/web.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - ".github/workflows/web.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.30.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: Audit dependencies
+        working-directory: web
+        run: pnpm audit --audit-level high
+      - name: Lint
+        working-directory: web
+        run: pnpm lint
+      - name: Type-check
+        working-directory: web
+        run: pnpm typecheck
+      - name: Install Chromium
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run browser journey
+        working-directory: web
+        run: pnpm test:e2e
+      - name: Build web container
+        working-directory: web
+        run: >-
+          docker build --file Dockerfile
+          --build-arg NEXT_PUBLIC_API_URL=https://api.example.invalid/api/v1
+          --tag atomictask-web:ci-check .

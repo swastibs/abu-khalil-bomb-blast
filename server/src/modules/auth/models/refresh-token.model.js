@@ -11,6 +11,7 @@ const refreshTokenSchema = new Schema(
     familyId: { type: String, required: true, index: true },
     tokenVersion: { type: Number, required: true, min: 0 },
     expiresAt: { type: Date, required: true },
+    sessionExpiresAt: { type: Date, required: true },
     consumedAt: { type: Date, default: null },
     revokedAt: { type: Date, default: null },
     replacedByHash: { type: String, default: null, select: false },

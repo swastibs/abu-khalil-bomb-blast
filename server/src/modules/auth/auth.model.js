@@ -5,6 +5,7 @@ import {
   comparePassword as comparePasswordHash,
   hashPassword as hashPasswordValue,
 } from "./utils/password.util.js";
+import { isValidTimeZone } from "../../common/utils/date.util.js";
 
 const { Schema } = mongoose;
 
@@ -34,6 +35,19 @@ const userSchema = new Schema(
       maxlength: 255,
     },
     name: { type: String, trim: true, maxlength: 100 },
+    timezone: {
+      type: String,
+      default: "UTC",
+      validate: {
+        validator: isValidTimeZone,
+        message: "timezone must be a valid IANA time zone",
+      },
+    },
+    theme: {
+      type: String,
+      enum: ["system", "light", "dark"],
+      default: "system",
+    },
     password: {
       type: String,
       select: false,
@@ -62,10 +76,6 @@ const userSchema = new Schema(
     emailVerifiedAt: { type: Date, default: null },
     isActive: { type: Boolean, default: true },
     tokenVersion: { type: Number, default: 0, min: 0 },
-    preferences: {
-      type: Schema.Types.Mixed,
-      default: () => ({}),
-    },
     lastLoginAt: { type: Date, default: null },
   },
   {

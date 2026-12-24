@@ -3,6 +3,7 @@ import envConfig from "../../../common/config/envConfig.js";
 
 export const REFRESH_COOKIE_NAME = "refreshToken";
 export const CSRF_COOKIE_NAME = "csrfToken";
+export const OAUTH_EXCHANGE_COOKIE_NAME = "oauthExchange";
 
 const authCookiePath = `${envConfig.API_PREFIX}/auth`;
 const cookieDefaults = {
@@ -29,6 +30,21 @@ export const setRefreshCookie = (res, token, maxAge) => {
   });
 };
 
+export const setOAuthExchangeCookie = (res, token, maxAge) => {
+  res.cookie(OAUTH_EXCHANGE_COOKIE_NAME, token, {
+    ...cookieDefaults,
+    httpOnly: true,
+    maxAge,
+  });
+};
+
+export const clearOAuthExchangeCookie = (res) => {
+  res.clearCookie(OAUTH_EXCHANGE_COOKIE_NAME, {
+    ...cookieDefaults,
+    httpOnly: true,
+  });
+};
+
 export const clearAuthCookies = (res) => {
   res.clearCookie(REFRESH_COOKIE_NAME, {
     ...cookieDefaults,
@@ -38,4 +54,5 @@ export const clearAuthCookies = (res) => {
     ...cookieDefaults,
     httpOnly: true,
   });
+  clearOAuthExchangeCookie(res);
 };

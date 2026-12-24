@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { rateLimit } from "express-rate-limit";
 import { Ratelimit } from "@upstash/ratelimit";
 import envConfig from "../../../common/config/envConfig.js";
@@ -5,7 +6,8 @@ import { upstashRedis } from "../../../common/config/redis.js";
 
 export const createRateLimiter = (
   name,
-  limit = envConfig.AUTH_RATE_LIMIT_MAX,
+  limit = envConfig.RATE_LIMIT_MAX,
+  keyGenerator,
 ) => {
   if (envConfig.NODE_ENV !== "test" && upstashRedis) {
     const limiter = new Ratelimit({
@@ -21,10 +23,10 @@ export const createRateLimiter = (
     return async (req, res, next) => {
       try {
         const identifier =
-          req.ip ||
-          req.socket?.remoteAddress ||
-          req.get("x-forwarded-for") ||
-          "anonymous";
+          keyGenerator?.(req) || req.ip || req.socket?.remoteAddress;
+        if (!identifier) {
+          throw new Error("A client identifier is required for rate limiting");
+        }
         const result = await limiter.limit(identifier);
 
         res.setHeader("X-RateLimit-Limit", String(limit));
@@ -46,7 +48,7 @@ export const createRateLimiter = (
     };
   }
 
-  return rateLimit({
+  const options = {
     windowMs: envConfig.RATE_LIMIT_WINDOW_MS,
     limit,
     standardHeaders: "draft-8",
@@ -56,18 +58,61 @@ export const createRateLimiter = (
       message: "Too many requests. Please try again later.",
       data: null,
     },
-  });
+  };
+  if (keyGenerator) options.keyGenerator = keyGenerator;
+
+  return rateLimit(options);
 };
 
-export const authRateLimiter = createRateLimiter("auth");
-export const loginRateLimiter = createRateLimiter("login");
-export const registerRateLimiter = createRateLimiter("register");
+const loginAccountKey = (req) => {
+  const normalizedEmail = String(req.body.email).trim().toLowerCase();
+  const emailHash = createHash("sha256").update(normalizedEmail).digest("hex");
+  return `account:${emailHash}`;
+};
+
+const authenticatedAccountKey = (req) => `account:${String(req.user._id)}`;
+
+export const globalRateLimiter = createRateLimiter(
+  "global",
+  envConfig.RATE_LIMIT_MAX,
+);
+export const loginRateLimiter = createRateLimiter(
+  "login",
+  envConfig.AUTH_RATE_LIMIT_MAX,
+  loginAccountKey,
+);
+export const registerRateLimiter = createRateLimiter(
+  "register",
+  envConfig.AUTH_RATE_LIMIT_MAX,
+);
+export const refreshTokenRateLimiter = createRateLimiter(
+  "refresh-token",
+  Math.max(envConfig.AUTH_RATE_LIMIT_MAX, 20),
+);
+export const logoutAllRateLimiter = createRateLimiter(
+  "logout-all",
+  envConfig.AUTH_RATE_LIMIT_MAX,
+  authenticatedAccountKey,
+);
+export const changePasswordRateLimiter = createRateLimiter(
+  "change-password",
+  envConfig.AUTH_RATE_LIMIT_MAX,
+  authenticatedAccountKey,
+);
+export const meRateLimiter = createRateLimiter(
+  "me",
+  envConfig.AUTH_RATE_LIMIT_MAX,
+  authenticatedAccountKey,
+);
 export const forgotPasswordRateLimiter = createRateLimiter(
   "forgot-password",
-  5,
+  envConfig.AUTH_RATE_LIMIT_MAX,
 );
-export const resetPasswordRateLimiter = createRateLimiter("reset-password", 5);
+export const resetPasswordRateLimiter = createRateLimiter(
+  "reset-password",
+  envConfig.AUTH_RATE_LIMIT_MAX,
+);
 export const verificationRateLimiter = createRateLimiter(
   "email-verification",
-  5,
+  envConfig.AUTH_RATE_LIMIT_MAX,
 );

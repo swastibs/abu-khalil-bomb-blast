@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#287b59" />
+    <title>You’re offline · AtomicTask</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, sans-serif;
+        background: #f9fbf8;
+        color: #26362d;
+      }
+      body {
+        box-sizing: border-box;
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        padding: 1.5rem;
+        place-items: center;
+      }
+      main {
+        max-width: 28rem;
+        padding: 2rem;
+        border: 1px solid #dfe7df;
+        border-radius: 1.25rem;
+        background: #fff;
+        text-align: center;
+      }
+      h1 {
+        margin: 0;
+        font-size: 1.5rem;
+      }
+      p {
+        color: #53645a;
+        line-height: 1.65;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          background: #26342d;
+          color: #f1f6f1;
+        }
+        main {
+          border-color: #44544a;
+          background: #303e35;
+        }
+        p {
+          color: #c2cec4;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>You’re offline</h1>
+      <p>
+        AtomicTask needs a connection to load your private tasks and habits.
+        Reconnect and try again; your account data is never stored for offline
+        use on this device.
+      </p>
+    </main>
+  </body>
+</html>

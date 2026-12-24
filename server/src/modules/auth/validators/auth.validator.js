@@ -35,11 +35,13 @@ export const authSchemas = {
     body: strictObject({
       email: email.required(),
       name: Joi.string().trim().min(1).max(100).required(),
-      password: password.required(),
     }),
   }),
   verifyEmail: requestSchema({
-    body: strictObject({ token: token.required() }),
+    body: strictObject({
+      token: token.required(),
+      password: password.required(),
+    }),
   }),
   resendVerification: requestSchema({
     body: strictObject({ email: email.required() }),
@@ -68,13 +70,11 @@ export const authSchemas = {
       newPassword: password.required(),
     }),
   }),
-  oauthExchange: requestSchema({
-    body: strictObject({ code: token.required() }),
-  }),
+  oauthExchange: requestSchema({}),
   oauthCallback: requestSchema({
     query: strictObject({
       code: Joi.string().min(1).max(4096),
-      state: Joi.string().min(32).max(512).required(),
+      state: Joi.string().min(32).max(512),
       scope: Joi.string().max(2048),
       error: Joi.string().max(128),
       error_description: Joi.string().max(1024),

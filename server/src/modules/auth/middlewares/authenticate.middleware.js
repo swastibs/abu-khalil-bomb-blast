@@ -12,11 +12,3 @@ const authenticateWith = (strategy) => (req, res, next) =>
 
 export const authenticate = authenticateWith("jwt");
 export const authenticateLocal = authenticateWith("local");
-
-export const optionalAuthenticate = (req, res, next) => {
-  if (!req.get("authorization")) {
-    return next();
-  }
-
-  return authenticate(req, res, next);
-};

@@ -1,18 +1,24 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { spawnSync } from "node:child_process";
 import { createServer, get } from "node:http";
 import Joi from "joi";
 import app from "../src/app.js";
-import BaseDto from "../src/common/dto/baseDto.js";
-import envConfig, { resolveMongoUri } from "../src/common/config/envConfig.js";
+import envConfig, {
+  resolveCookieSecure,
+  resolveMongoUri,
+} from "../src/common/config/envConfig.js";
 import validate from "../src/common/middleware/validate.middleware.js";
 import asyncHandler from "../src/common/utils/asyncHandler.js";
+import { connectRedis, upstashRedis } from "../src/common/config/redis.js";
 
-class ExampleDto extends BaseDto {
-  static schema = Joi.object({
+const exampleSchema = Joi.object({
+  body: Joi.object({
     name: Joi.string().min(1).required(),
-  });
-}
+  }).unknown(false),
+  query: Joi.object({}).default({}),
+  params: Joi.object({}).default({}),
+}).unknown(false);
 
 describe("server foundation", () => {
   let server;
@@ -73,7 +79,7 @@ describe("server foundation", () => {
       MONGO_URI_DEV: "mongodb://dev",
       MONGO_URI_STAGE: "mongodb://stage",
       MONGO_URI_PROD: "mongodb://prod",
-      MONGO_URI: "mongodb://generic",
+      MONGO_URI_TEST: "mongodb://generic/atomictask_test",
     };
 
     assert.equal(resolveMongoUri("development", variables), "mongodb://dev");
@@ -83,28 +89,170 @@ describe("server foundation", () => {
       resolveMongoUri("production", { MONGO_URI_DEV: "mongodb://dev" }),
       null,
     );
-    assert.equal(resolveMongoUri("test", variables), "mongodb://generic");
+    assert.equal(
+      resolveMongoUri("test", variables),
+      "mongodb://generic/atomictask_test",
+    );
+    assert.equal(resolveMongoUri("test", { MONGO_URI: "mongodb://prod" }), null);
   });
 
-  it("validates DTO input and strips unknown properties", () => {
-    const valid = ExampleDto.validate({ name: "Ada", extra: true });
-    const invalid = ExampleDto.validate({ name: "" });
-    const request = { body: { name: "Ada", extra: true } };
-    const invalidRequest = { body: { name: "" } };
-    let validationError;
+  it("uses secure cookies in deployed environments", () => {
+    assert.equal(resolveCookieSecure("development"), false);
+    assert.equal(resolveCookieSecure("staging"), true);
+    assert.equal(resolveCookieSecure("production"), true);
+    assert.throws(
+      () => resolveCookieSecure("staging", false),
+      /COOKIE_SECURE must be true/,
+    );
+  });
 
-    assert.deepEqual(valid.value, { name: "Ada" });
-    assert.equal(valid.error, undefined);
-    assert.ok(invalid.error);
+  it("allows production without optional OAuth apps and keeps cookies secure", () => {
+    const configModule = new URL(
+      "../src/common/config/envConfig.js",
+      import.meta.url,
+    ).href;
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import config from ${JSON.stringify(configModule)}; process.stdout.write(JSON.stringify({ secure: config.COOKIE_SECURE, sameSite: config.COOKIE_SAME_SITE, trustProxy: config.TRUST_PROXY }));`,
+      ],
+      {
+        cwd: "/tmp",
+        encoding: "utf8",
+        env: {
+          NODE_ENV: "production",
+          MONGO_URI_PROD: "mongodb://127.0.0.1:27017/atomictask_prod",
+          JWT_ACCESS_SECRET: "production-test-secret-not-for-deploy-32",
+          UPSTASH_REDIS_REST_URL: "https://redis.example.invalid",
+          UPSTASH_REDIS_REST_TOKEN: "test-only-redis-token",
+          CORS_ORIGINS: "https://app.example.com",
+          FRONTEND_URL: "https://app.example.com",
+          SMTP_HOST: "localhost",
+          SMTP_PORT: "1025",
+          SMTP_USER: "ci-user",
+          SMTP_PASSWORD: "ci-password",
+          SMTP_FROM: "no-reply@example.com",
+          GOOGLE_CLIENT_ID: "",
+          GOOGLE_CLIENT_SECRET: "",
+          GOOGLE_CALLBACK_URL: "",
+          GITHUB_CLIENT_ID: "",
+          GITHUB_CLIENT_SECRET: "",
+          GITHUB_CALLBACK_URL: "",
+          TRUST_PROXY: "2",
+        },
+      },
+    );
 
-    validate(ExampleDto)(request, {}, (error) => assert.ifError(error));
-    validate(ExampleDto)(invalidRequest, {}, (error) => {
-      validationError = error;
+    assert.equal(child.status, 0, child.stderr.toString());
+    assert.deepEqual(JSON.parse(child.stdout), {
+      secure: true,
+      sameSite: "lax",
+      trustProxy: 2,
+    });
+  });
+
+  it("loads complete staging configuration and rejects an implicit proxy count", () => {
+    const configModule = new URL(
+      "../src/common/config/envConfig.js",
+      import.meta.url,
+    ).href;
+    const runConfig = (env) =>
+      spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import config from ${JSON.stringify(configModule)}; process.stdout.write(JSON.stringify({ environment: config.NODE_ENV, secure: config.COOKIE_SECURE, trustProxy: config.TRUST_PROXY }));`,
+        ],
+        { cwd: "/tmp", encoding: "utf8", env },
+      );
+    const stagingEnv = {
+      NODE_ENV: "staging",
+      MONGO_URI_STAGE: "mongodb://127.0.0.1:27017/atomictask_stage",
+      JWT_ACCESS_SECRET: "staging-test-secret-not-for-deploy-32",
+      UPSTASH_REDIS_REST_URL: "https://redis.example.invalid",
+      UPSTASH_REDIS_REST_TOKEN: "test-only-staging-redis-token",
+      CORS_ORIGINS: "https://app.staging.example.com",
+      FRONTEND_URL: "https://app.staging.example.com",
+      SMTP_HOST: "smtp.example.invalid",
+      SMTP_PORT: "587",
+      SMTP_USER: "staging-user",
+      SMTP_PASSWORD: "staging-password",
+      SMTP_FROM: "no-reply@example.com",
+      TRUST_PROXY: "1",
+    };
+
+    const configured = runConfig(stagingEnv);
+    assert.equal(configured.status, 0, configured.stderr.toString());
+    assert.deepEqual(JSON.parse(configured.stdout), {
+      environment: "staging",
+      secure: true,
+      trustProxy: 1,
+    });
+
+    const missingProxy = { ...stagingEnv };
+    delete missingProxy.TRUST_PROXY;
+    const missingProxyResult = runConfig(missingProxy);
+    assert.notEqual(missingProxyResult.status, 0);
+    assert.match(missingProxyResult.stderr.toString(), /TRUST_PROXY/);
+  });
+
+  it("falls back to memory rate limits when development Redis is unavailable", async () => {
+    const unavailableRedis = {
+      async ping() {
+        throw new Error("Redis unavailable");
+      },
+    };
+
+    assert.equal(await connectRedis(unavailableRedis, "development"), null);
+    assert.equal(upstashRedis, null);
+    await assert.rejects(
+      connectRedis(unavailableRedis, "production"),
+      /Redis unavailable/,
+    );
+    await assert.rejects(
+      connectRedis(null, "staging"),
+      /Upstash Redis credentials are required in deployed environments/,
+    );
+    await assert.rejects(
+      connectRedis(unavailableRedis, "staging"),
+      /Redis unavailable/,
+    );
+  });
+
+  it("validates complete requests and rejects unknown properties", () => {
+    const request = {
+      body: { name: "Ada" },
+      query: {},
+      params: {},
+    };
+    const unknownRequest = {
+      body: { name: "Ada", extra: true },
+      query: {},
+      params: {},
+    };
+    const invalidRequest = {
+      body: { name: "" },
+      query: {},
+      params: {},
+    };
+    let unknownError;
+    let invalidError;
+
+    validate(exampleSchema)(request, {}, (error) => assert.ifError(error));
+    validate(exampleSchema)(unknownRequest, {}, (error) => {
+      unknownError = error;
+    });
+    validate(exampleSchema)(invalidRequest, {}, (error) => {
+      invalidError = error;
     });
 
     assert.deepEqual(request.body, { name: "Ada" });
-    assert.equal(validationError.statusCode, 400);
-    assert.equal(validationError.details.length, 1);
+    assert.equal(unknownError.statusCode, 400);
+    assert.equal(invalidError.statusCode, 400);
+    assert.equal(invalidError.details.length, 1);
   });
 
   it("forwards synchronous errors from async handlers", async () => {
